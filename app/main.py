@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 
+from app.api.v1.endpoints.auth import router as auth_router
 
 import logging
 from sqlalchemy.exc import SQLAlchemyError
@@ -18,6 +19,8 @@ app = FastAPI(
     version="1.0.0"
 )
 
+
+app.include_router(auth_router, prefix="/api/v1")
 
 @app.get("/")
 async def root():
@@ -51,3 +54,4 @@ def database_health(db: Session = Depends(get_db)):
             status_code=503,
             detail="Database connection failed. Check backend logs."
         )
+

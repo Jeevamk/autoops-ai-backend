@@ -23,3 +23,14 @@ def create_project(
     db.refresh(project)
 
     return project
+
+
+def get_company_projects(
+    db: Session,
+    current_user: User
+):
+    projects = db.query(Project).filter(
+        Project.company_id == current_user.company_id
+    ).order_by(Project.created_at.desc()).all()
+
+    return projects

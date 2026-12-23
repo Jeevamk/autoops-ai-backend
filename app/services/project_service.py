@@ -1,4 +1,6 @@
 
+from uuid import UUID
+
 from sqlalchemy.orm import Session
 
 from app.models.project import Project
@@ -34,3 +36,16 @@ def get_company_projects(
     ).order_by(Project.created_at.desc()).all()
 
     return projects
+
+
+def get_company_project_by_id(
+    db: Session,
+    project_id: UUID,
+    current_user: User
+):
+    project = db.query(Project).filter(
+        Project.id == project_id,
+        Project.company_id == current_user.company_id
+    ).first()
+
+    return project

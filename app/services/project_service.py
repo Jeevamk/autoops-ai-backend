@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.project import Project
 from app.models.user import User
-from app.schemas.project import ProjectCreate
+from app.schemas.project import ProjectCreate, ProjectUpdate
 
 
 def create_project(
@@ -49,3 +49,43 @@ def get_company_project_by_id(
     ).first()
 
     return project
+
+
+def update_company_project(
+    db: Session,
+    project_id: UUID,
+    data: ProjectUpdate,
+    current_user: User
+):
+    # Reuses the company-scoped lookup, so another company's project is never found
+    project = get_company_project_by_id(db, project_id, current_user)
+
+    if project is None:
+        return None
+
+    # exclude_unset=True keeps only the fields the client actually sent
+    update_data = data.model_dump(exclude_unset=True)
+
+    for field, value in update_data.items():
+        setattr(project, field, value)
+
+    db.commit()
+    db.refresh(project)
+
+    return project
+
+
+def delete_company_project(
+    db: Session,
+    project_id: UUID,
+    current_user: User
+):
+    project = get_company_project_by_id(db, project_id, current_user)
+
+    if project is None:
+        return False
+
+    db.delete(project)
+    db.commit()
+
+    return True

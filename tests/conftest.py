@@ -14,7 +14,7 @@ from app.main import app
 # your real PostgreSQL data. StaticPool keeps one shared connection so the
 # in-memory database survives across sessions within a test.
 @pytest.fixture
-def client():
+def session_factory():
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -27,8 +27,26 @@ def client():
     )
     Base.metadata.create_all(bind=engine)
 
+    yield TestingSessionLocal
+
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+@pytest.fixture
+def db_session(session_factory):
+    """A database session for tests that need to inspect rows directly."""
+    db = session_factory()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@pytest.fixture
+def client(session_factory):
     def override_get_db():
-        db = TestingSessionLocal()
+        db = session_factory()
         try:
             yield db
         finally:
@@ -40,8 +58,6 @@ def client():
         yield test_client
 
     app.dependency_overrides.clear()
-    Base.metadata.drop_all(bind=engine)
-    engine.dispose()
 
 
 def register_and_login(client: TestClient, prefix: str) -> dict:

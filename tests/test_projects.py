@@ -1,5 +1,7 @@
 import uuid
 
+from app.models.project import Project
+
 PROJECTS_URL = "/api/v1/projects"
 
 
@@ -112,6 +114,110 @@ def test_update_unknown_project_returns_404(client, company_a_headers):
     assert response.status_code == 404
 
 
+# ---------- Replace project (PUT) ----------
+
+def test_put_replaces_all_fields(client, company_a_headers):
+    project = create_project(client, company_a_headers)
+
+    response = client.put(
+        f"{PROJECTS_URL}/{project['id']}",
+        json={
+            "name": "Billing Service",
+            "description": None,
+            "environment": "staging",
+        },
+        headers=company_a_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == project["id"]
+    assert body["name"] == "Billing Service"
+    assert body["description"] is None
+    assert body["environment"] == "staging"
+
+
+def test_put_missing_field_returns_422(client, company_a_headers):
+    project = create_project(client, company_a_headers)
+
+    # environment and description are missing
+    response = client.put(
+        f"{PROJECTS_URL}/{project['id']}",
+        json={"name": "Billing Service"},
+        headers=company_a_headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_put_invalid_environment_returns_422(client, company_a_headers):
+    project = create_project(client, company_a_headers)
+
+    response = client.put(
+        f"{PROJECTS_URL}/{project['id']}",
+        json={
+            "name": "Billing Service",
+            "description": None,
+            "environment": "qa",
+        },
+        headers=company_a_headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_put_without_token_returns_401(client, company_a_headers):
+    project = create_project(client, company_a_headers)
+
+    response = client.put(
+        f"{PROJECTS_URL}/{project['id']}",
+        json={
+            "name": "Billing Service",
+            "description": None,
+            "environment": "staging",
+        },
+    )
+
+    assert response.status_code == 401
+
+
+def test_put_unknown_project_returns_404(client, company_a_headers):
+    response = client.put(
+        f"{PROJECTS_URL}/{uuid.uuid4()}",
+        json={
+            "name": "Billing Service",
+            "description": None,
+            "environment": "staging",
+        },
+        headers=company_a_headers,
+    )
+
+    assert response.status_code == 404
+
+
+# ---------- Environment validation ----------
+
+def test_create_with_invalid_environment_returns_422(client, company_a_headers):
+    response = client.post(PROJECTS_URL, json={
+        "name": "Payments API",
+        "environment": "qa",
+    }, headers=company_a_headers)
+
+    assert response.status_code == 422
+
+
+def test_patch_with_invalid_environment_returns_422(client, company_a_headers):
+    project = create_project(client, company_a_headers)
+
+    response = client.patch(
+        f"{PROJECTS_URL}/{project['id']}",
+        json={"environment": "qa"},
+        headers=company_a_headers,
+    )
+
+    assert response.status_code == 422
+
+
 # ---------- Delete project ----------
 
 def test_delete_own_project(client, company_a_headers):
@@ -125,6 +231,53 @@ def test_delete_own_project(client, company_a_headers):
     # It is really gone
     response = client.get(f"{PROJECTS_URL}/{project['id']}", headers=company_a_headers)
     assert response.status_code == 404
+
+
+def test_delete_is_soft_and_keeps_the_row(client, company_a_headers, db_session):
+    project = create_project(client, company_a_headers)
+
+    response = client.delete(f"{PROJECTS_URL}/{project['id']}", headers=company_a_headers)
+    assert response.status_code == 204
+
+    # The row still exists in the database, only marked as deleted
+    row = db_session.get(Project, uuid.UUID(project["id"]))
+    assert row is not None
+    assert row.deleted_at is not None
+
+
+def test_deleted_project_is_hidden_from_every_api(client, company_a_headers):
+    deleted = create_project(client, company_a_headers, name="Old Project")
+    create_project(client, company_a_headers, name="Active Project")
+    client.delete(f"{PROJECTS_URL}/{deleted['id']}", headers=company_a_headers)
+
+    url = f"{PROJECTS_URL}/{deleted['id']}"
+
+    names = [p["name"] for p in client.get(PROJECTS_URL, headers=company_a_headers).json()]
+    assert names == ["Active Project"]
+
+    assert client.get(url, headers=company_a_headers).status_code == 404
+    assert client.patch(url, json={"name": "Revived"}, headers=company_a_headers).status_code == 404
+    assert client.put(url, json={
+        "name": "Revived",
+        "description": None,
+        "environment": "development",
+    }, headers=company_a_headers).status_code == 404
+
+
+def test_deleting_twice_returns_404(client, company_a_headers):
+    project = create_project(client, company_a_headers)
+    url = f"{PROJECTS_URL}/{project['id']}"
+
+    assert client.delete(url, headers=company_a_headers).status_code == 204
+    assert client.delete(url, headers=company_a_headers).status_code == 404
+
+
+def test_delete_without_token_returns_401(client, company_a_headers):
+    project = create_project(client, company_a_headers)
+
+    response = client.delete(f"{PROJECTS_URL}/{project['id']}")
+
+    assert response.status_code == 401
 
 
 def test_delete_unknown_project_returns_404(client, company_a_headers):
@@ -177,6 +330,28 @@ def test_company_b_cannot_update_company_a_project(
     assert response.json()["name"] == "Payments API"
 
 
+def test_company_b_cannot_replace_company_a_project(
+    client, company_a_headers, company_b_headers
+):
+    project = create_project(client, company_a_headers)
+
+    response = client.put(
+        f"{PROJECTS_URL}/{project['id']}",
+        json={
+            "name": "Hacked",
+            "description": None,
+            "environment": "development",
+        },
+        headers=company_b_headers,
+    )
+    assert response.status_code == 404
+
+    # Company A's project is unchanged
+    response = client.get(f"{PROJECTS_URL}/{project['id']}", headers=company_a_headers)
+    assert response.json()["name"] == "Payments API"
+    assert response.json()["environment"] == "production"
+
+
 def test_company_b_cannot_delete_company_a_project(
     client, company_a_headers, company_b_headers
 ):
@@ -185,7 +360,7 @@ def test_company_b_cannot_delete_company_a_project(
     response = client.delete(f"{PROJECTS_URL}/{project['id']}", headers=company_b_headers)
     assert response.status_code == 404
 
-    # Company A's project still exists
+    # Company A's project still exists and is NOT marked as deleted
     response = client.get(f"{PROJECTS_URL}/{project['id']}", headers=company_a_headers)
     assert response.status_code == 200
 

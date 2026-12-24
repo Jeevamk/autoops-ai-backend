@@ -45,3 +45,10 @@ class Project(Base):
         default=datetime.utcnow,
         nullable=False
     )
+
+    # Soft delete: NULL means active. When set, the project is hidden from
+    # every API, but its row (and later its logs) is kept in the database.
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        nullable=True
+    )
